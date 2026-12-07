@@ -1,33 +1,61 @@
 import { NextRequest } from "next/server";
-import { categories, db, fail, reply, type Tx } from "@/lib/store";
+import { CATEGORIES, isISODate, todayISO } from "@/lib/finance";
+import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/schema";
+import { deleteTransaction, expandPurchase, fail, getSettings, insertTransactions, listTransactions, reply } from "@/lib/store";
 
-export async function GET() {
-  return reply([...db].reverse(), [`Node leu ${db.length} lançamentos da memória`, "Ordenou do mais recente ao mais antigo"]);
+export const dynamic = "force-dynamic";
+
+const MAX_INSTALLMENTS = 48;
+
+export async function GET(req: NextRequest) {
+  const all = listTransactions();
+  const scope = req.nextUrl.searchParams.get("scope"); // "realized" = só o que já aconteceu
+  const today = todayISO();
+  const list = (scope === "realized" ? all.filter((t) => t.date <= today) : all).reverse();
+  return reply(list, [`Drizzle leu ${all.length} lançamentos do SQLite`, scope === "realized" ? "Filtrou só os realizados até hoje" : "Incluiu parcelas e lançamentos futuros", "Ordenou do mais recente ao mais antigo"]);
 }
 
 export async function POST(req: NextRequest) {
   const steps = ["Node recebeu a requisição e leu o corpo JSON"];
-  const b = await req.json().catch(() => null);
-  if (!b) return fail("JSON inválido", steps);
+  const b: unknown = await req.json().catch(() => null);
+  if (!b || typeof b !== "object") return fail("JSON inválido", steps);
+  const body = b as Record<string, unknown>;
 
-  const description = typeof b.description === "string" ? b.description.trim() : "";
-  const amount = Math.round(Number(b.amount) * 100) / 100;
+  const description = typeof body.description === "string" ? body.description.trim() : "";
+  const amount = Math.round(Number(body.amount) * 100) / 100;
+  const type = body.type;
+  const category = typeof body.category === "string" ? body.category : "";
+  const paymentMethod: PaymentMethod = PAYMENT_METHODS.includes(body.paymentMethod as PaymentMethod) ? (body.paymentMethod as PaymentMethod) : "pix_debit";
+  const installments = body.installments === undefined ? 1 : Number(body.installments);
+  const date = typeof body.date === "string" && body.date ? body.date : todayISO();
+
   if (!description || description.length > 60) return fail("Descreva o lançamento em até 60 caracteres", steps);
   if (!Number.isFinite(amount) || amount <= 0) return fail("Informe um valor maior que zero", steps);
-  if (b.type !== "in" && b.type !== "out") return fail("Tipo deve ser entrada ou saída", steps);
-  if (!categories.includes(b.category)) return fail("Categoria desconhecida", steps);
-  steps.push("Validou descrição, valor, tipo e categoria");
+  if (type !== "in" && type !== "out") return fail("Tipo deve ser entrada ou saída", steps);
+  if (!CATEGORIES.includes(category)) return fail("Categoria desconhecida", steps);
+  if (!isISODate(date)) return fail("Data inválida (use AAAA-MM-DD)", steps);
+  if (!Number.isInteger(installments) || installments < 1 || installments > MAX_INSTALLMENTS) return fail(`Parcelas devem ser de 1 a ${MAX_INSTALLMENTS}`, steps);
+  if (installments > 1 && paymentMethod !== "credit_card") return fail("Parcelamento só é possível no cartão de crédito", steps);
+  if (type === "in" && paymentMethod === "credit_card") return fail("Entradas não podem ser no cartão de crédito", steps);
+  steps.push("Validou descrição, valor, tipo, categoria, data, meio de pagamento e parcelas");
 
-  const tx: Tx = { id: crypto.randomUUID(), description, amount, type: b.type, category: b.category, date: new Date().toISOString().slice(0, 10) };
-  db.push(tx);
-  steps.push(`Gerou o id ${tx.id.slice(0, 8)} e salvou (${db.length} lançamentos)`);
-  return reply(tx, steps, 201);
+  const settings = getSettings();
+  const rows = expandPurchase(
+    { description, amount, type, category, date, paymentMethod, installments, isRecurring: body.isRecurring === true },
+    settings,
+  );
+  if (paymentMethod === "credit_card") {
+    steps.push(`Cartão (fecha dia ${settings.cardClosingDay}, vence dia ${settings.cardDueDay}): 1ª parcela em ${rows[0].date}`);
+  }
+  const inserted = insertTransactions(rows);
+  steps.push(`Drizzle gravou ${inserted} linha(s) numa transação SQLite`);
+  return reply({ ids: rows.map((r) => r.id), installments: rows.length, firstCashDate: rows[0].date }, steps, 201);
 }
 
 export async function DELETE(req: NextRequest) {
-  const id = req.nextUrl.searchParams.get("id");
-  const i = db.findIndex((t) => t.id === id);
-  if (i < 0) return fail("Lançamento não encontrado", [`Procurou o id ${id}`], 404);
-  db.splice(i, 1);
-  return reply({ id }, [`Encontrou o id ${id}`, `Removeu (restam ${db.length})`]);
+  const id = req.nextUrl.searchParams.get("id") ?? "";
+  const scope = req.nextUrl.searchParams.get("scope") === "single" ? "single" : "group";
+  const removed = deleteTransaction(id, scope);
+  if (removed.length === 0) return fail("Lançamento não encontrado", [`Procurou o id ${id}`], 404);
+  return reply({ ids: removed }, [`Encontrou o id ${id.slice(0, 8)}`, removed.length > 1 ? `Removeu a compra inteira (${removed.length} parcelas)` : "Removeu o lançamento"]);
 }

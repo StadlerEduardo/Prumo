@@ -79,9 +79,12 @@ A aplicação expõe endpoints REST internos que retornam os dados solicitados a
 | Método | Rota | Descrição | Corpo / Parâmetros |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/transactions` | Lista todos os lançamentos (do mais recente ao mais antigo). | — |
-| `POST` | `/api/transactions` | Cria um novo lançamento financeiro validado. | `{ description, amount, type, category }` |
-| `DELETE` | `/api/transactions` | Remove um lançamento existente pelo identificador. | Query param: `?id=<uuid>` |
-| `GET` | `/api/summary` | Retorna o consolidado de `income`, `expense` e `balance`. | — |
+| `POST` | `/api/transactions` | Cria um lançamento; no cartão, gera uma linha por parcela no vencimento de cada fatura. | `{ description, amount, type, category, paymentMethod?, installments?, date?, isRecurring? }` |
+| `DELETE` | `/api/transactions` | Remove um lançamento (ou a compra parcelada inteira). | `?id=<uuid>&scope=group\|single` |
+| `GET` | `/api/summary` | Saldo (regime de caixa), teto diário "Seu Prumo Hoje", contas pendentes do mês, envelopes 50-30-20 e radar de assinaturas / inflação pessoal. | Query opcional: `?date=AAAA-MM-DD` |
+| `GET` | `/api/forecast` | "Bola de neve" de parcelas (6–12 meses, % da renda) e saldo projetado por mês. | `?months=`, simulação `?simAmount=&simInstallments=` |
+| `POST` | `/api/transactions/import` | Importa extratos `.csv`/`.ofx` (Nubank, Inter, genérico): pré-visualização com categorias sugeridas e duplicados marcados; confirmação em lote. | `multipart` com `file` (prévia) ou JSON `{ rows }` (confirmação) |
+| `GET`/`PUT` | `/api/settings` | Valor da hora, limiar de alerta do teto diário, dias de fechamento/vencimento do cartão e envelopes por categoria. | `{ hourlyRate, dailyAlertThreshold, cardClosingDay, cardDueDay, budgets: [...] }` |
 
 ---
 
@@ -113,7 +116,7 @@ A aplicação expõe endpoints REST internos que retornam os dados solicitados a
 4. **Acesse no navegador:**
    Abra [http://localhost:3000](http://localhost:3000) para visualizar a aplicação.
 
-> ⚠️ **Persistência de dados:** Como este é um protótipo inicial, os dados ficam armazenados em memória (`globalThis` em `lib/store.ts`). Eles permanecem ativos durante o *hot reload*, mas são reiniciados caso o servidor Node seja encerrado.
+> 💾 **Persistência de dados:** os dados ficam em SQLite (`data/prumo.db`, ou `DATABASE_PATH`) via **Drizzle ORM** (`lib/schema.ts`). As migrações em `drizzle/` são aplicadas automaticamente na primeira consulta e um banco vazio recebe dados de demonstração. Depois de alterar o schema, rode `npm run db:generate`. Apague `data/` para recomeçar.
 
 ---
 
@@ -124,9 +127,11 @@ Acompanhe as próximas evoluções planejadas para o **Prumo**:
 - [x] Estrutura base com Next.js 15, TypeScript e Tailwind CSS v4
 - [x] Simulador financeiro com logs de execução em tempo real
 - [x] Tema escuro/claro automático
-- [ ] Integração com banco de dados persistente (ex: PostgreSQL + Prisma/Drizzle)
+- [x] Banco persistente com Drizzle ORM (SQLite)
+- [x] Teto diário, envelopes 50-30-20, bola de neve de parcelas, radar de assinaturas e importação CSV/OFX
+- [x] Modo privacidade
 - [ ] Autenticação de usuários e controle multi-empresa
-- [ ] Projeção de fluxo de caixa para 90 dias
+- [x] Projeção de fluxo de caixa para 12 meses
 - [ ] Exportação de relatórios e pacote contábil (CSV / PDF)
 - [ ] Filtros por período, categoria e busca textual
 
