@@ -11,6 +11,7 @@ O Prumo transforma extrato bancário em decisão: calcula o seu **teto diário s
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06b6d4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-SQLite-c5f74f?style=flat-square&logo=drizzle&logoColor=black)](https://orm.drizzle.team/)
+[![License](https://img.shields.io/badge/licença-MIT-blue?style=flat-square)](LICENSE)
 [![Status](https://img.shields.io/badge/status-MVP-0a7d5a?style=flat-square)](#-roadmap)
 
 [Funcionalidades](#-funcionalidades) · [Como funciona](#-como-funciona) · [Começando](#-começando) · [Arquitetura](#-arquitetura) · [API](#-api) · [Roadmap](#-roadmap)
@@ -250,7 +251,7 @@ Ao mexer nas regras de cálculo, mantenha `lib/finance.ts` livre de acesso a ban
 
 ## 📄 Licença
 
-Distribuído sob a licença MIT.
+Distribuído sob a licença MIT. Veja o arquivo [`LICENSE`](LICENSE) para mais detalhes.
 
 <div align="center">
 <br />
