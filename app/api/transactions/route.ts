@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
-import { CATEGORIES, isISODate, todayISO } from "@/lib/finance";
+import { CATEGORIES, todayISO } from "@/lib/finance";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/schema";
+import { isReasonableDate, isValidAmount, MAX_AMOUNT, readJson, rejectCrossSite } from "@/lib/security";
 import { deleteTransaction, expandPurchase, fail, getSettings, insertTransactions, listTransactions, reply } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -16,9 +17,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const blocked = rejectCrossSite(req);
+  if (blocked) return blocked;
   const steps = ["Node recebeu a requisição e leu o corpo JSON"];
-  const b: unknown = await req.json().catch(() => null);
-  if (!b || typeof b !== "object") return fail("JSON inválido", steps);
+  const parsed = await readJson(req);
+  if (!parsed.ok) return parsed.response;
+  const b = parsed.value;
+  if (!b || typeof b !== "object" || Array.isArray(b)) return fail("JSON inválido", steps);
   const body = b as Record<string, unknown>;
 
   const description = typeof body.description === "string" ? body.description.trim() : "";
@@ -30,10 +35,10 @@ export async function POST(req: NextRequest) {
   const date = typeof body.date === "string" && body.date ? body.date : todayISO();
 
   if (!description || description.length > 60) return fail("Descreva o lançamento em até 60 caracteres", steps);
-  if (!Number.isFinite(amount) || amount <= 0) return fail("Informe um valor maior que zero", steps);
+  if (!isValidAmount(amount)) return fail(`Informe um valor maior que zero e até ${MAX_AMOUNT.toLocaleString("pt-BR")}`, steps);
   if (type !== "in" && type !== "out") return fail("Tipo deve ser entrada ou saída", steps);
   if (!CATEGORIES.includes(category)) return fail("Categoria desconhecida", steps);
-  if (!isISODate(date)) return fail("Data inválida (use AAAA-MM-DD)", steps);
+  if (!isReasonableDate(date)) return fail("Data inválida (use AAAA-MM-DD, entre 2000 e 2100)", steps);
   if (!Number.isInteger(installments) || installments < 1 || installments > MAX_INSTALLMENTS) return fail(`Parcelas devem ser de 1 a ${MAX_INSTALLMENTS}`, steps);
   if (installments > 1 && paymentMethod !== "credit_card") return fail("Parcelamento só é possível no cartão de crédito", steps);
   if (type === "in" && paymentMethod === "credit_card") return fail("Entradas não podem ser no cartão de crédito", steps);
@@ -53,9 +58,11 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const blocked = rejectCrossSite(req);
+  if (blocked) return blocked;
   const id = req.nextUrl.searchParams.get("id") ?? "";
   const scope = req.nextUrl.searchParams.get("scope") === "single" ? "single" : "group";
   const removed = deleteTransaction(id, scope);
-  if (removed.length === 0) return fail("Lançamento não encontrado", [`Procurou o id ${id}`], 404);
+  if (removed.length === 0) return fail("Lançamento não encontrado", [`Procurou o id ${id.slice(0, 40)}`], 404);
   return reply({ ids: removed }, [`Encontrou o id ${id.slice(0, 8)}`, removed.length > 1 ? `Removeu a compra inteira (${removed.length} parcelas)` : "Removeu o lançamento"]);
 }
