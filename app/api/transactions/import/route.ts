@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
-import { CATEGORIES, isISODate, round2, todayISO } from "@/lib/finance";
+import { CATEGORIES, round2, todayISO } from "@/lib/finance";
 import { decodeStatement, markDuplicates, parseStatement, toInsertRows, type ImportRow } from "@/lib/import";
 import { PAYMENT_METHODS, type PaymentMethod } from "@/lib/schema";
+import { isReasonableDate, isValidAmount, MB, readForm, readJson, rejectCrossSite } from "@/lib/security";
 import { fail, getSettings, insertTransactions, listExternalIds, listTransactions, reply } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -18,14 +19,19 @@ const MAX_ROWS = 5000;
  * 2. Confirmação — `application/json` `{ rows: ImportRow[] }` com as linhas revisadas pelo usuário.
  */
 export async function POST(req: NextRequest) {
+  const blocked = rejectCrossSite(req);
+  if (blocked) return blocked;
   const contentType = req.headers.get("content-type") ?? "";
   return contentType.includes("multipart/form-data") ? handleUpload(req) : handleCommit(req);
 }
 
 async function handleUpload(req: NextRequest) {
   const steps = ["Node recebeu o arquivo (multipart/form-data)"];
-  const form = await req.formData().catch(() => null);
-  const file = form?.get("file");
+  // Limite aplicado ANTES do parse: o corpo é lido em partes e abortado se passar do teto.
+  const parsedForm = await readForm(req, MAX_BYTES + 64 * 1024);
+  if (!parsedForm.ok) return parsedForm.response;
+  const form = parsedForm.value;
+  const file = form.get("file");
   if (!(file instanceof File)) return fail("Envie o extrato no campo 'file'", steps);
   if (!/\.(csv|ofx)$/i.test(file.name)) return fail("Formato não suportado: use .csv ou .ofx", steps);
   if (file.size > MAX_BYTES) return fail("Arquivo maior que 5 MB", steps);
@@ -44,11 +50,15 @@ async function handleUpload(req: NextRequest) {
   if (parsed.rows.length > MAX_ROWS) return fail(`Extrato com mais de ${MAX_ROWS} lançamentos`, steps, 413);
   steps.push(`Reconheceu formato ${parsed.format}${parsed.bank ? ` (${parsed.bank})` : ""}: ${parsed.rows.length} lançamentos`);
 
-  const rows = markDuplicates(parsed.rows, listTransactions(), listExternalIds());
+  // Linhas do arquivo passam pelos mesmos limites da digitação manual (valor e data plausíveis).
+  const plausible = parsed.rows.filter((r) => isValidAmount(r.amount) && isReasonableDate(r.date) && isReasonableDate(r.cashDate));
+  if (plausible.length < parsed.rows.length) parsed.warnings.push(`${parsed.rows.length - plausible.length} linha(s) ignorada(s) por valor ou data fora dos limites`);
+  if (plausible.length === 0) return fail("Nenhum lançamento válido no arquivo", steps, 422);
+  const rows = markDuplicates(plausible, listTransactions(), listExternalIds());
   const duplicates = rows.filter((r) => r.duplicate).length;
   steps.push(`Sugeriu categorias por palavra-chave e marcou ${duplicates} duplicado(s)`);
 
-  if (form?.get("commit") === "true") {
+  if (form.get("commit") === "true") {
     const inserted = insertTransactions(toInsertRows(rows.filter((r) => !r.duplicate && !r.skip)));
     steps.push(`Drizzle gravou ${inserted} linha(s) em lote`);
     return reply({ inserted, duplicates }, steps, 201);
@@ -81,9 +91,9 @@ function validateRow(input: unknown): ImportRow | null {
   const ok =
     typeof r.externalId === "string" && r.externalId.length > 0 && r.externalId.length <= 200 &&
     typeof r.description === "string" && r.description.trim().length > 0 &&
-    typeof r.date === "string" && isISODate(r.date) &&
-    typeof r.cashDate === "string" && isISODate(r.cashDate) &&
-    amount > 0 &&
+    typeof r.date === "string" && isReasonableDate(r.date) &&
+    typeof r.cashDate === "string" && isReasonableDate(r.cashDate) &&
+    isValidAmount(amount) &&
     (r.type === "in" || r.type === "out") &&
     typeof r.category === "string" && CATEGORIES.includes(r.category) &&
     PAYMENT_METHODS.includes(paymentMethod) &&
@@ -109,7 +119,9 @@ function validateRow(input: unknown): ImportRow | null {
 
 async function handleCommit(req: NextRequest) {
   const steps = ["Node leu as linhas revisadas (JSON)"];
-  const body: unknown = await req.json().catch(() => null);
+  const parsed = await readJson(req, 4 * MB);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.value;
   const list = body && typeof body === "object" && Array.isArray((body as { rows?: unknown }).rows) ? (body as { rows: unknown[] }).rows : null;
   if (!list) return fail("Envie { rows: [...] }", steps);
   if (list.length === 0) return fail("Nenhuma linha selecionada", steps);

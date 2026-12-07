@@ -135,6 +135,16 @@ Abra [http://localhost:3000](http://localhost:3000). Na primeira consulta o banc
 
 > 💡 Para recomeçar do zero, apague a pasta `data/`. Para usar outro arquivo de banco, defina `DATABASE_PATH`.
 
+## 🔒 Segurança
+
+- **Senha de acesso:** defina `PRUMO_BASIC_AUTH="usuario:senha-forte"` (veja [`.env.example`](.env.example)) para exigir login em todo o app e na API. Sem ela, o Prumo fica aberto e deve rodar só em `localhost`. **Obrigatório antes de publicar.**
+- **CSRF:** rotas que alteram dados recusam requisições de outros sites (`Sec-Fetch-Site` / `Origin`) e exigem `Content-Type` correto.
+- **Validação no servidor:** valores entre R$ 0,01 e R$ 1 bilhão, datas entre 2000 e 2100, parcelas de 1 a 48, categorias de uma lista fixa; campos desconhecidos são ignorados.
+- **Limites de tamanho:** uploads de até 5 MB e lotes de até 5.000 linhas, com o corpo lido em partes e abortado ao passar do limite.
+- **Cabeçalhos:** Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy` e `Cache-Control: no-store` na API.
+- **Banco:** consultas parametrizadas pelo Drizzle (sem SQL montado com texto) e arquivo SQLite fora do controle de versão.
+- **Segredos:** `.env*` está no `.gitignore`; nunca commite credenciais reais, nem em `.env.example`.
+
 ---
 
 ## 🏗 Arquitetura

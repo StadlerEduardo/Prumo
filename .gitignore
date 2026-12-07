@@ -2,3 +2,10 @@ node_modules/
 .next/
 data/
 *.tsbuildinfo
+
+# Segredos: nunca versionar
+.env
+.env.*
+!.env.example
+*.pem
+*.key
